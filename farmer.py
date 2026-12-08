@@ -3,110 +3,180 @@ from datetime import datetime, timedelta
 
 farmers = []
 shops = []
-allocations = []
+
+# Freshness limits in hours
+FRESHNESS = {
+    "leafy": 24,
+    "root": 72,
+    "fruit": 48,
+    "other": 36
+}
+
+LEAFY = ["spinach", "lettuce", "cabbage", "coriander",
+         "mint", "fenugreek", "amaranth"]
+
+ROOT = ["potato", "onion", "carrot", "beetroot",
+        "radish", "ginger", "garlic"]
+
+FRUITS = ["apple", "banana", "mango", "orange",
+          "grapes", "papaya", "guava"]
+
+SPEED = 30  # Average delivery speed in km/hour
 
 
-# 1. Register Farmer
+# 1. Identify produce category
+def get_category(produce):
+
+    if produce in LEAFY:
+        return "leafy"
+
+    elif produce in ROOT:
+        return "root"
+
+    elif produce in FRUITS:
+        return "fruit"
+
+    return "other"
+
+
+# 2. Register Farmer Listing
 def add_farmer():
 
+    listing_id = input("Listing ID: ")
     fid = input("Farmer ID: ")
     name = input("Farmer Name: ")
     produce = input("Produce: ").lower()
 
-    # Duplicate checking
     for f in farmers:
-        if f["id"] == fid and f["produce"] == produce:
-            print("Duplicate listing!")
+        if f["listing_id"] == listing_id:
+            print("Duplicate listing ID!")
             return
 
     try:
         qty = float(input("Quantity (kg): "))
-        hours = float(input("Freshness limit (hours): "))
+        min_price = float(input("Minimum price per kg: "))
         distance = float(input("Distance (km): "))
-
-        if qty <= 0 or hours <= 0 or distance < 0:
-            print("Invalid values!")
-            return
 
         harvest = datetime.strptime(
             input("Harvest time (YYYY-MM-DD HH:MM): "),
             "%Y-%m-%d %H:%M"
         )
 
+        if qty <= 0 or min_price < 0 or distance < 0:
+            print("Invalid values!")
+            return
+
         if harvest > datetime.now():
             print("Invalid harvest time!")
             return
 
         farmers.append({
+            "listing_id": listing_id,
             "id": fid,
             "name": name,
             "produce": produce,
             "qty": qty,
-            "remaining": qty,
-            "hours": hours,
-            "harvest": harvest,
-            "distance": distance
+            "min_price": min_price,
+            "distance": distance,
+            "harvest": harvest
         })
 
-        print("Farmer registered successfully!")
+        print("Farmer listing registered successfully!")
 
     except ValueError:
         print("Invalid input!")
 
 
-# 2. Register Shop
+# 3. Register Shop Demand
 def add_shop():
 
+    demand_id = input("Demand ID: ")
     sid = input("Shop ID: ")
     name = input("Shop Name: ")
     produce = input("Required Produce: ").lower()
 
     for s in shops:
-        if s["id"] == sid and s["produce"] == produce:
-            print("Duplicate demand!")
+        if s["demand_id"] == demand_id:
+            print("Duplicate demand ID!")
             return
 
     try:
-        demand = float(input("Required Quantity (kg): "))
-        distance = float(input("Maximum Distance (km): "))
+        demand = float(input("Required quantity (kg): "))
+        max_price = float(input("Maximum price per kg: "))
+        distance = float(input("Maximum delivery distance (km): "))
 
-        if demand <= 0 or distance < 0:
+        if demand <= 0 or max_price < 0 or distance < 0:
             print("Invalid values!")
             return
 
         shops.append({
+            "demand_id": demand_id,
             "id": sid,
             "name": name,
             "produce": produce,
             "demand": demand,
-            "remaining": demand,
+            "max_price": max_price,
             "distance": distance
         })
 
-        print("Shop registered successfully!")
+        print("Shop demand registered successfully!")
 
     except ValueError:
         print("Invalid input!")
 
 
-# 3. Check Freshness
-def is_fresh(f):
+# 4. Calculate Remaining Shelf Life
+def remaining_shelf_life(f, travel_hours):
 
-    expiry = f["harvest"] + timedelta(hours=f["hours"])
+    category = get_category(f["produce"])
 
-    return datetime.now() <= expiry
+    freshness_limit = FRESHNESS[category]
+
+    age = (datetime.now() - f["harvest"]).total_seconds() / 3600
+
+    remaining = freshness_limit - age - travel_hours
+
+    return remaining
 
 
-# 4. Match Farmer and Shop
-def match_produce():
+# 5. Check Whether Farmer Can Supply Shop
+def is_suitable(f, s):
 
-    allocations.clear()
+    # Same produce
+    if f["produce"] != s["produce"]:
+        return False
 
-    for f in farmers:
-        f["remaining"] = f["qty"]
+    # Delivery distance
+    if f["distance"] > s["distance"]:
+        return False
 
-    for s in shops:
-        s["remaining"] = s["demand"]
+    # Price condition
+    if f["min_price"] > s["max_price"]:
+        return False
+
+    # Calculate travel time
+    travel_hours = f["distance"] / SPEED
+
+    # Check remaining shelf life after travel
+    if remaining_shelf_life(f, travel_hours) <= 0:
+        return False
+
+    return True
+
+
+# 6. Matching Algorithm
+def match_produce(strategy):
+
+    # Independent stock and demand for each strategy
+    stock = {
+        f["listing_id"]: f["qty"] for f in farmers
+    }
+
+    demand_left = {
+        s["demand_id"]: s["demand"] for s in shops
+    }
+
+    allocations = []
 
     for s in shops:
 
@@ -114,90 +184,167 @@ def match_produce():
 
         for f in farmers:
 
-            if (f["produce"] == s["produce"]
-                and is_fresh(f)
-                and f["distance"] <= s["distance"]
-                and f["remaining"] > 0):
+            if (stock[f["listing_id"]] > 0
+                    and is_suitable(f, s)):
 
                 suitable.append(f)
 
-        # Nearest and freshest produce first
-        suitable.sort(
-            key=lambda f: (
-                -(f["hours"] -
-                  (datetime.now() - f["harvest"]).total_seconds() / 3600),
-                f["distance"]
-            )
-        )
+        # Strategy 1: Nearest First
+        if strategy == "nearest":
 
+            suitable.sort(
+                key=lambda f: f["distance"]
+            )
+
+        # Strategy 2: Freshest First
+        elif strategy == "freshest":
+
+            suitable.sort(
+                key=lambda f: -remaining_shelf_life(
+                    f, f["distance"] / SPEED
+                )
+            )
+
+        # Allocate quantities
         for f in suitable:
 
-            if s["remaining"] == 0:
+            if demand_left[s["demand_id"]] <= 0:
                 break
 
-            qty = min(f["remaining"], s["remaining"])
-
-            f["remaining"] -= qty
-            s["remaining"] -= qty
-
-            allocations.append(
-                (f["name"], s["name"], s["produce"], qty)
+            qty = min(
+                stock[f["listing_id"]],
+                demand_left[s["demand_id"]]
             )
 
-    print("Matching completed!")
+            if qty > 0:
+
+                stock[f["listing_id"]] -= qty
+                demand_left[s["demand_id"]] -= qty
+
+                allocations.append({
+                    "farmer": f["name"],
+                    "shop": s["name"],
+                    "produce": s["produce"],
+                    "quantity": qty,
+                    "price": f["min_price"],
+                    "listing_id": f["listing_id"],
+                    "demand_id": s["demand_id"]
+                })
+
+    return allocations, stock, demand_left
 
 
-# 5. Display Allocations
-def show_allocations():
+# 7. Display Strategy Results
+def display_results(strategy, allocations, stock, demand_left):
+
+    print("\n===================================")
+    print(strategy.upper(), "ALLOCATION RESULTS")
+    print("===================================")
+
+    print("\nALLOCATIONS:")
 
     if not allocations:
-        print("No allocations found!")
-        return
+        print("No matching allocations!")
 
     for a in allocations:
-        print("\nFarmer:", a[0])
-        print("Shop:", a[1])
-        print("Produce:", a[2])
-        print("Allocated:", a[3], "kg")
 
+        print(
+            "\nFarmer:", a["farmer"],
+            "\nShop:", a["shop"],
+            "\nProduce:", a["produce"],
+            "\nQuantity:", a["quantity"], "kg",
+            "\nPrice per kg: Rs.", a["price"]
+        )
 
-# 6. Unfulfilled Demand
-def show_demand():
+    print("\nUNSOLD PRODUCE:")
 
-    print("\nUnfulfilled Shop Demand:")
-
-    for s in shops:
-        if s["remaining"] > 0:
-            print(s["name"], "-", s["remaining"], "kg")
-
-
-# 7. Unsold Produce
-def show_unsold():
-
-    print("\nUnsold Farmer Produce:")
+    total_unsold = 0
 
     for f in farmers:
-        if f["remaining"] > 0:
-            status = "Fresh" if is_fresh(f) else "Expired"
+
+        remaining = stock[f["listing_id"]]
+
+        if remaining > 0:
 
             print(
                 f["name"], "-", f["produce"],
-                "-", f["remaining"], "kg",
-                "-", status
+                "-", remaining, "kg"
             )
 
+            total_unsold += remaining
 
-# 8. Main Menu
+    print("\nUNMET SHOP DEMAND:")
+
+    total_unmet = 0
+
+    for s in shops:
+
+        remaining = demand_left[s["demand_id"]]
+
+        if remaining > 0:
+
+            print(
+                s["name"], "-", s["produce"],
+                "-", remaining, "kg"
+            )
+
+            total_unmet += remaining
+
+    total_allocated = sum(
+        a["quantity"] for a in allocations
+    )
+
+    print("\n--------- SUMMARY ---------")
+    print("Total Allocated:", total_allocated, "kg")
+    print("Total Unsold:", total_unsold, "kg")
+    print("Total Unmet Demand:", total_unmet, "kg")
+
+
+# 8. Compare Both Strategies
+def compare_strategies():
+
+    nearest = match_produce("nearest")
+
+    freshest = match_produce("freshest")
+
+    display_results(
+        "Nearest First",
+        nearest[0], nearest[1], nearest[2]
+    )
+
+    display_results(
+        "Freshest First",
+        freshest[0], freshest[1], freshest[2]
+    )
+
+    print("\n========== STRATEGY COMPARISON ==========")
+
+    for name, result in [
+        ("Nearest First", nearest),
+        ("Freshest First", freshest)
+    ]:
+
+        allocated = sum(
+            a["quantity"] for a in result[0]
+        )
+
+        unsold = sum(result[1].values())
+        unmet = sum(result[2].values())
+
+        print("\n", name)
+        print("Allocated:", allocated, "kg")
+        print("Unsold:", unsold, "kg")
+        print("Unmet:", unmet, "kg")
+
+
+# 9. Main Menu
 while True:
 
     print("\n===== FARMER TO SHOP MATCHER =====")
-    print("1. Register Farmer")
-    print("2. Register Shop")
-    print("3. Match Produce")
-    print("4. Show Allocations")
-    print("5. Unfulfilled Demand")
-    print("6. Unsold Produce")
-    print("7. Exit")
+    print("1. Register Farmer Listing")
+    print("2. Register Shop Demand")
+    print("3. Compare Allocation Strategies")
+    print("4. Exit")
 
     choice = input("Enter choice: ")
 
@@ -208,18 +355,9 @@ while True:
         add_shop()
 
     elif choice == "3":
-        match_produce()
+        compare_strategies()
 
     elif choice == "4":
-        show_allocations()
-
-    elif choice == "5":
-        show_demand()
-
-    elif choice == "6":
-        show_unsold()
-
-    elif choice == "7":
         print("Thank you!")
         break
 
